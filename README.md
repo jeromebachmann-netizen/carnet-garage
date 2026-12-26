@@ -4,11 +4,14 @@ Carnet d'entretien numérique pour tes véhicules — installable comme une app 
 
 ## Fonctionnalités
 
-- Un "garage" avec tes véhicules (voiture, moto), photo, marque/modèle, plaque, année
-- Pour chaque véhicule : historique des entretiens façon carnet tamponné (vidange, pneus, freins, révision, batterie, distribution, contrôle technique, autre)
-- Pour chaque entretien : date, kilométrage, coût, description, **photos de factures** (prises directement avec l'appareil photo), et une liste de **pièces/références** (avec lien vers la fiche produit si acheté en ligne)
-- Statistiques rapides par véhicule (nombre d'entretiens, total dépensé, derniers km)
-- Export/import d'une sauvegarde `.json` complète (photos incluses) — **à faire régulièrement**, vu que tout est stocké uniquement sur l'appareil
+- Un "garage" avec tes véhicules (voiture, moto) : photo, marque, modèle, plaque, année (repères de la carte grise)
+- Historique des entretiens par véhicule, avec recherche et filtre par type
+- Pour chaque entretien : date, kilométrage, coût, description, pièces/références (avec lien), photos de factures ou captures d'écran
+- **Mode opératoire** étape par étape, avec photos, réutilisable pour le même type d'entretien
+- **Échéances** : prochaine date ou prochain kilométrage, signalées "À faire" / "Bientôt"
+- Dépenses par année et bilan imprimable (PDF)
+- Thème clair, sombre ou selon le téléphone
+- Export/import d'une sauvegarde `.json` complète (photos incluses) — **à faire régulièrement**, tout est stocké uniquement sur l'appareil
 - Fonctionne hors-ligne une fois installée (service worker)
 
 ## Déploiement sur GitHub Pages
@@ -48,9 +51,6 @@ icons/                Icônes de l'app (192, 512, apple-touch)
 
 Aucune dépendance externe, aucun build : c'est du HTML/CSS/JS pur, éditable directement.
 
-## Pistes d'évolution possibles
+## Mettre à jour l'application
 
-- Rappels d'entretien (ex : prochaine vidange dans X km)
-- Graphique des dépenses par véhicule/an
-- Filtre/recherche dans l'historique
-- Génération d'un PDF récapitulatif pour la revente d'un véhicule
+Après un `git push` sur `main`, GitHub Pages publie en une à deux minutes. Avec une connexion, l'app charge la dernière version. Si tu ajoutes un fichier, ajoute-le à `ASSETS` dans `sw.js` et change `CACHE_NAME`.

@@ -1,8 +1,13 @@
 // Service worker : met en cache les fichiers de l'appli pour un fonctionnement 100% hors-ligne.
 // Les données (véhicules, entretiens, photos) ne passent JAMAIS par ici : elles vivent
 // uniquement dans IndexedDB, sur l'appareil.
+//
+// Stratégie "réseau d'abord" : avec une connexion, on sert la dernière version
+// publiée ; sans connexion (ou réseau trop lent), la copie en cache.
 
-const CACHE_NAME = 'carnet-garage-v1';
+// Le préfixe évite d'effacer les caches d'autres sites hébergés sur le même domaine.
+const CACHE_PREFIX = 'carnet-garage-';
+const CACHE_NAME = CACHE_PREFIX + 'v2';
 const ASSETS = [
   './',
   './index.html',
@@ -12,11 +17,15 @@ const ASSETS = [
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
+  './icons/apple-touch-icon.png',
 ];
+const NETWORK_TIMEOUT = 4000;
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS))
+    caches.open(CACHE_NAME).then((cache) =>
+      cache.addAll(ASSETS.map((url) => new Request(url, { cache: 'reload' })))
+    )
   );
   self.skipWaiting();
 });
@@ -24,24 +33,33 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME).map((k) => caches.delete(k)))
     )
   );
   self.clients.claim();
 });
 
+async function networkFirst(request) {
+  const cache = await caches.open(CACHE_NAME);
+  const fromCache = () => cache.match(request, { ignoreSearch: true });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), NETWORK_TIMEOUT);
+  try {
+    const response = await fetch(request.url, { cache: 'no-cache', signal: controller.signal });
+    if (!response.ok) return (await fromCache()) || response;
+    await cache.put(request, response.clone());
+    return response;
+  } catch {
+    const cached = await fromCache();
+    if (cached) return cached;
+    return fetch(request);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET') return;
-  event.respondWith(
-    caches.match(event.request).then((cached) => {
-      if (cached) return cached;
-      return fetch(event.request)
-        .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-          return response;
-        })
-        .catch(() => cached);
-    })
-  );
+  const { request } = event;
+  if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
+  event.respondWith(networkFirst(request));
 });
