@@ -20,6 +20,8 @@ const ASSETS = [
   './icons/apple-touch-icon.png',
 ];
 const NETWORK_TIMEOUT = 4000;
+// Module de lecture d'etiquettes : gros fichiers figes, gardes des le premier usage.
+const OCR_CACHE = CACHE_PREFIX + 'ocr-6';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -33,11 +35,17 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME && k !== OCR_CACHE).map((k) => caches.delete(k)))
     )
   );
   self.clients.claim();
 });
+
+// Mise en cache au mieux : un cache plein ne doit pas faire échouer la requête.
+async function store(cache, request, response) {
+  if (response.status !== 200) return;
+  try { await cache.put(request, response.clone()); } catch { /* espace insuffisant */ }
+}
 
 async function networkFirst(request) {
   const cache = await caches.open(CACHE_NAME);
@@ -47,7 +55,7 @@ async function networkFirst(request) {
   try {
     const response = await fetch(request.url, { cache: 'no-cache', signal: controller.signal });
     if (!response.ok) return (await fromCache()) || response;
-    await cache.put(request, response.clone());
+    await store(cache, request, response);
     return response;
   } catch {
     const cached = await fromCache();
@@ -58,8 +66,18 @@ async function networkFirst(request) {
   }
 }
 
+async function cacheFirst(request) {
+  const cache = await caches.open(OCR_CACHE);
+  const hit = await cache.match(request);
+  if (hit) return hit;
+  const response = await fetch(request);
+  await store(cache, request, response);
+  return response;
+}
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
-  event.respondWith(networkFirst(request));
+  const isOcr = new URL(request.url).pathname.includes('/js/ocr/');
+  event.respondWith(isOcr ? cacheFirst(request) : networkFirst(request));
 });

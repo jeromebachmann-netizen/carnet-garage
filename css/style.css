@@ -880,3 +880,12 @@ label.btn { cursor: pointer; }
   .topbar, .bottom-nav, .fab, .toast, .no-print { display: none !important; }
   #app { max-width: none; padding: 0; }
 }
+
+/* Lecture d'etiquettes */
+.ocr-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.form-group .ocr-row label { display: flex; align-items: center; margin: 0; cursor: pointer; text-transform: none; letter-spacing: 0; }
+.ocr-result { border: 1px solid var(--border); border-radius: 12px; padding: 10px; margin-top: 8px; background: var(--surface); }
+.ocr-line { display: flex; align-items: center; gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.ocr-line span { flex: 1; min-width: 0; font-size: 12.5px; overflow-wrap: anywhere; }
+.ocr-line button:disabled { opacity: 0.35; }
+.ocr-result .quick-row { margin-top: 10px; }

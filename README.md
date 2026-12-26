@@ -8,6 +8,7 @@ Carnet d'entretien numérique pour tes véhicules — installable comme une app 
 - Historique des entretiens par véhicule, avec recherche et filtre par type
 - Pour chaque entretien : date, kilométrage, coût, description, pièces/références (avec lien), photos de factures ou captures d'écran
 - **Mode opératoire** étape par étape, avec photos, réutilisable pour le même type d'entretien
+- **Lecture d'étiquettes** (OCR) pour saisir les pièces depuis une photo, sur l'appareil (connexion requise au premier usage)
 - **Échéances** : prochaine date ou prochain kilométrage, signalées "À faire" / "Bientôt"
 - Dépenses par année et bilan imprimable (PDF)
 - Thème clair, sombre ou selon le téléphone

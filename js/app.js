@@ -644,6 +644,7 @@ async function renderEntretienForm(stale) {
   if (stale()) return;
 
   newForm();
+  ocrResult = null;
   formVehicleId = vehicleId;
   previousEntretiens = all.filter((e) => e.id !== editing?.id);
   entretienPhotos = (editing?.photos || []).slice();
@@ -711,6 +712,11 @@ async function renderEntretienForm(stale) {
         <label>Pièces / références</label>
         <div id="parts-list"></div>
         <button type="button" class="add-part-btn" data-action="add-part">+ Ajouter une pièce / référence</button>
+        <div class="ocr-row">
+          <label class="add-part-btn">📷 Lire une étiquette<input type="file" accept="image/*" capture="environment" hidden data-ocr></label>
+          <label class="add-part-btn">🖼️ Lire depuis la galerie<input type="file" accept="image/*" hidden data-ocr></label>
+        </div>
+        <div id="ocr-panel" aria-live="polite"></div>
       </div>
 
       <div class="form-group">
@@ -806,6 +812,122 @@ async function saveEntretien() {
     toast('Entretien ajouté');
     replace('entretien-detail', { entretienId: rec.id, vehicleId: formVehicleId });
   }
+}
+
+// ---------- Lecture d'étiquette (OCR, entièrement sur l'appareil) ----------
+// Les fichiers du module sont dans js/ocr/ et ne sont chargés qu'au premier usage.
+let ocrScript = null;
+let ocrRunning = false;
+let ocrResult = null; // { lines, photo }
+
+function loadOcr(dir) {
+  if (!ocrScript) {
+    ocrScript = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = dir + 'tesseract.min.js';
+      script.onload = () => resolve(window.Tesseract);
+      script.onerror = () => { script.remove(); ocrScript = null; reject(new Error('Module de lecture indisponible')); };
+      document.head.appendChild(script);
+    });
+  }
+  return ocrScript;
+}
+
+async function recognizeText(image, onProgress) {
+  const dir = new URL('js/ocr/', location.href).href;
+  const Tesseract = await loadOcr(dir);
+  let worker = null;
+  let timer = null;
+  let done = false;
+  let fail;
+  // Rejetée en cas d'erreur du module ou au bout de deux minutes.
+  const failure = new Promise((_, reject) => { fail = reject; });
+  const work = async () => {
+    const created = await Tesseract.createWorker('fra', 1, {
+      workerPath: dir + 'worker.min.js',
+      corePath: dir + 'tesseract-core-simd-lstm.wasm.js',
+      langPath: dir.replace(/\/$/, ''),
+      workerBlobURL: false,
+      logger: (m) => { if (m.status === 'recognizing text') onProgress(Math.round(m.progress * 100)); },
+      errorHandler: (err) => fail(new Error(String(err))),
+    });
+    if (done) { created.terminate(); return ''; } // créé trop tard : on le referme
+    worker = created;
+    const { data } = await worker.recognize(image);
+    return data.text;
+  };
+  timer = setTimeout(() => fail(new Error('Lecture trop longue')), 120000);
+  try {
+    return await Promise.race([work(), failure]);
+  } finally {
+    done = true;
+    clearTimeout(timer);
+    worker?.terminate();
+  }
+}
+
+function ocrStatus(text) {
+  const el = document.getElementById('ocr-panel');
+  if (el) el.innerHTML = text ? `<p class="hint">${esc(text)}</p>` : '';
+}
+
+async function readLabel(input) {
+  const file = input.files[0];
+  input.value = '';
+  if (!file) return;
+  if (ocrRunning) return toast('Une lecture est déjà en cours');
+  const token = formToken;
+  ocrRunning = true;
+  ocrResult = null;
+  ocrStatus('Préparation de la lecture…');
+  try {
+    const photo = await resizeImage(file, 2000, 0.92);
+    const text = await recognizeText(photo, (pct) => { if (token === formToken) ocrStatus(`Lecture… ${pct} %`); });
+    if (token !== formToken) return;
+    const lines = text.split('\n').map((l) => l.trim()).filter((l) => l.replace(/[^\p{L}\p{N}]/gu, '').length >= 3).slice(0, 30);
+    ocrResult = { lines, photo };
+    renderOcr();
+  } catch (err) {
+    console.error(err);
+    if (token === formToken) ocrStatus("La lecture a échoué. Au premier usage, une connexion internet est nécessaire.");
+  } finally {
+    ocrRunning = false;
+  }
+}
+
+function renderOcr() {
+  const el = document.getElementById('ocr-panel');
+  if (!el) return;
+  if (!ocrResult) { el.innerHTML = ''; return; }
+  const { lines, photo } = ocrResult;
+  el.innerHTML = `
+    <div class="ocr-result">
+      <p class="hint">${lines.length ? 'Vérifie le texte lu, puis choisis où le placer.' : 'Aucun texte reconnu. Essaie de plus près, avec plus de lumière.'}</p>
+      ${lines.map((line, i) => `
+        <div class="ocr-line">
+          <span class="mono">${esc(line)}</span>
+          <button type="button" class="btn-small" data-action="ocr-use" data-idx="${i}" data-field="name">Nom</button>
+          <button type="button" class="btn-small" data-action="ocr-use" data-idx="${i}" data-field="reference">Réf.</button>
+        </div>`).join('')}
+      <div class="quick-row">
+        ${photo ? '<button type="button" class="btn-small" data-action="ocr-keep">📎 Garder la photo</button>' : ''}
+        <button type="button" class="btn-small" data-action="ocr-close">Fermer</button>
+      </div>
+    </div>`;
+}
+
+// Complète la dernière pièce si la case est libre, sinon en ajoute une.
+function useOcrLine(index, field) {
+  let part = entretienParts[entretienParts.length - 1];
+  if (!part || part[field]) {
+    part = { name: '', reference: '' };
+    entretienParts.push(part);
+  }
+  const line = ocrResult.lines[index];
+  // "Référence : LS923" -> "LS923" dans le champ référence.
+  part[field] = field === 'reference' ? line.replace(/^(référence|reference|réf|ref)[\s.:\-]+/i, '') : line;
+  formDirty = true;
+  renderPartsList();
 }
 
 // ---------- Fiche entretien ----------
@@ -1091,6 +1213,18 @@ document.addEventListener('click', async (e) => {
       formDirty = true;
       return renderSteps();
     case 'reuse-previous': return reusePrevious();
+    case 'ocr-use':
+      el.disabled = true;
+      return useOcrLine(idx, el.dataset.field);
+    case 'ocr-keep':
+      entretienPhotos.push(ocrResult.photo);
+      ocrResult.photo = null;
+      formDirty = true;
+      el.remove();
+      return renderEntretienPhotoPicker();
+    case 'ocr-close':
+      ocrResult = null;
+      return renderOcr();
     case 'rm-entretien-photo':
       entretienPhotos.splice(Number(el.dataset.photo), 1);
       formDirty = true;
@@ -1115,6 +1249,7 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', (e) => {
   const el = e.target;
   if (el.dataset.photoTarget) return queuePhotos(el);
+  if (el.dataset.ocr !== undefined) return readLabel(el);
   if (el.id === 'import-input') return importFile(el);
   if (el.id === 'f-plate') el.value = formatPlate(el.value);
   if (el.id === 'f-filter') return filterHistory();
