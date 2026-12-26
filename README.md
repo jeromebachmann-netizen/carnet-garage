@@ -54,4 +54,4 @@ Aucune dépendance externe, aucun build : c'est du HTML/CSS/JS pur, éditable di
 
 ## Mettre à jour l'application
 
-Après un `git push` sur `main`, GitHub Pages publie en une à deux minutes. Avec une connexion, l'app charge la dernière version. Si tu ajoutes un fichier, ajoute-le à `ASSETS` dans `sw.js` et change `CACHE_NAME`.
+Après un `git push` sur `main`, GitHub Pages publie en une à deux minutes. Augmente `APP_VERSION` dans `js/app.js` à chaque publication ; le bouton « Mettre à jour » des Réglages recharge la dernière version. Avec une connexion, l'app charge la dernière version. Si tu ajoutes un fichier, ajoute-le à `ASSETS` dans `sw.js` et change `CACHE_NAME`.

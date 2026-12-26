@@ -2,6 +2,10 @@
 
 const $app = document.getElementById('app');
 
+// À augmenter à chaque publication : affichée dans Réglages.
+const APP_VERSION = '2.1';
+const APP_FILES = ['./', './index.html', './css/style.css', './js/db.js', './js/app.js', './manifest.json'];
+
 const MAINT_TYPES = [
   { id: 'vidange', label: 'Vidange', icon: '🛢️', color: '#c77700' },
   { id: 'pneus', label: 'Pneus', icon: '🛞', color: '#4a5568' },
@@ -1056,6 +1060,12 @@ async function renderSettings(stale) {
       </div>
 
       <div class="detail-block">
+        <h4>Mise à jour</h4>
+        <p class="hint">Version installée : <b>${APP_VERSION}</b>. Tes véhicules et entretiens ne sont pas touchés.</p>
+        <button class="btn btn-ghost" data-action="update-app">🔄 Mettre à jour l'application</button>
+      </div>
+
+      <div class="detail-block">
         <h4>Installer sur le téléphone</h4>
         <p class="hint">Android (Chrome) : menu ⋮ puis « Ajouter à l'écran d'accueil ».<br>iPhone (Safari) : bouton Partager puis « Sur l'écran d'accueil ».</p>
       </div>
@@ -1083,6 +1093,25 @@ async function exportData() {
   } catch (err) {
     console.error(err);
     toast("L'export a échoué");
+  }
+}
+
+// ---------- Mise à jour de l'application (les données ne sont pas concernées) ----------
+async function updateApp() {
+  const offline = 'Mise à jour impossible : vérifie la connexion internet';
+  if (!navigator.onLine) return toast(offline);
+  toast('Recherche de la dernière version…');
+  try {
+    const registration = await navigator.serviceWorker?.getRegistration();
+    await registration?.update();
+    // "reload" ignore la copie gardée par le navigateur.
+    const responses = await Promise.all(APP_FILES.map((url) => fetch(url, { cache: 'reload' })));
+    if (responses.some((r) => !r.ok)) throw new Error('Fichier indisponible');
+    try { sessionStorage.setItem('cg-updated', '1'); } catch { /* sans conséquence */ }
+    location.reload();
+  } catch (err) {
+    console.error(err);
+    toast(offline);
   }
 }
 
@@ -1234,6 +1263,7 @@ document.addEventListener('click', async (e) => {
       applyTheme();
       return render();
     case 'export-data': return exportData();
+    case 'update-app': return updateApp();
     case 'view-photo': return openLightbox(el.src);
   }
 });
@@ -1268,3 +1298,9 @@ applyTheme();
 if (history.state?.view) Object.assign(state, history.state);
 else history.replaceState({ ...state }, '');
 render();
+try {
+  if (sessionStorage.getItem('cg-updated')) {
+    sessionStorage.removeItem('cg-updated');
+    toast(`Application à jour (version ${APP_VERSION})`);
+  }
+} catch { /* stockage de session indisponible */ }
