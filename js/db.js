@@ -165,6 +165,7 @@ function cleanEntretien(e, photo) {
     description: str(e.description),
     nextDate: day(e.nextDate),
     nextKm: num(e.nextKm),
+    checks: [...new Set(list(e.checks).filter((c) => typeof c === 'string' && /^[a-z-]{1,40}$/.test(c)))].slice(0, 100),
     parts: list(e.parts).filter(isObject).map((p) => ({ name: str(p.name), reference: str(p.reference) })),
     photos: photos(e.photos),
     steps: list(e.steps).filter(isObject).map((s) => ({ text: str(s.text), photos: photos(s.photos) })),

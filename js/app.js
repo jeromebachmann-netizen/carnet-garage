@@ -3,7 +3,7 @@
 const $app = document.getElementById('app');
 
 // À augmenter à chaque publication : affichée dans Réglages.
-const APP_VERSION = '3.0';
+const APP_VERSION = '3.1';
 const APP_FILES = ['./', './index.html', './css/style.css', './js/db.js', './js/sync.js', './js/app.js', './manifest.json'];
 
 const MAINT_TYPES = [
@@ -16,6 +16,58 @@ const MAINT_TYPES = [
   { id: 'ct', label: 'Contrôle technique', icon: '📋', color: '#0f7c8c' },
   { id: 'autre', label: 'Autre', icon: '🔧', color: '#8a6d3b' },
 ];
+
+// Cases à cocher de la vidange et de la révision. "vidange" : proposé aussi pour une
+// simple vidange. "only" : réservé aux voitures ou aux motos. Les "id" sont enregistrés
+// dans les fiches : ne pas les renommer.
+const CHECK_GROUPS = [
+  { title: 'Remplacé', items: [
+    { id: 'huile', label: 'Huile moteur', vidange: true },
+    { id: 'filtre-huile', label: 'Filtre à huile', vidange: true },
+    { id: 'joint-vidange', label: 'Joint du bouchon de vidange', vidange: true },
+    { id: 'filtre-air', label: 'Filtre à air' },
+    { id: 'filtre-habitacle', label: 'Filtre habitacle', only: 'voiture' },
+    { id: 'filtre-carburant', label: 'Filtre à carburant' },
+    { id: 'bougies', label: "Bougies d'allumage" },
+    { id: 'bougies-prechauffage', label: 'Bougies de préchauffage (diesel)', only: 'voiture' },
+    { id: 'liquide-frein', label: 'Liquide de frein' },
+    { id: 'liquide-refroidissement', label: 'Liquide de refroidissement' },
+    { id: 'huile-boite', label: 'Huile de boîte', only: 'voiture' },
+    { id: 'huile-fourche', label: 'Huile de fourche', only: 'moto' },
+    { id: 'essuie-glaces', label: "Balais d'essuie-glace", only: 'voiture' },
+    { id: 'courroie-accessoires', label: "Courroie d'accessoires", only: 'voiture' },
+    { id: 'kit-chaine', label: 'Kit chaîne', only: 'moto' },
+  ] },
+  { title: 'Contrôlé / fait', items: [
+    { id: 'niveaux', label: 'Niveaux', vidange: true },
+    { id: 'ctrl-freins', label: 'Plaquettes et disques' },
+    { id: 'ctrl-pneus', label: 'Pneus (usure, pression)' },
+    { id: 'ctrl-batterie', label: 'Batterie' },
+    { id: 'ctrl-eclairage', label: 'Éclairage' },
+    { id: 'ctrl-suspension', label: 'Suspension et direction' },
+    { id: 'ctrl-echappement', label: 'Échappement' },
+    { id: 'chaine', label: 'Chaîne (tension, graissage)', only: 'moto' },
+    { id: 'soupapes', label: 'Jeu aux soupapes', only: 'moto' },
+    { id: 'voyant', label: "Remise à zéro du voyant d'entretien", vidange: true },
+  ] },
+];
+
+// Lignes proposées pour ce type d'entretien et ce véhicule. Une ligne déjà cochée reste
+// visible même si l'on change de type ou de véhicule : rien n'est perdu sans qu'on le voie.
+function checkGroups(type, vehicleType, checked) {
+  if (type !== 'vidange' && type !== 'revision') return [];
+  const offered = (i) => checked.has(i.id) || ((type === 'revision' || i.vidange) && (!i.only || i.only === vehicleType));
+  return CHECK_GROUPS.map((g) => ({ title: g.title, items: g.items.filter(offered) })).filter((g) => g.items.length);
+}
+
+// Ce qui est coché dans une fiche, par groupe.
+function checkedGroups(e) {
+  const done = new Set(e.checks || []);
+  return CHECK_GROUPS
+    .map((g) => ({ title: g.title, labels: g.items.filter((i) => done.has(i.id)).map((i) => i.label) }))
+    .filter((g) => g.labels.length);
+}
+const checkedLabels = (e) => checkedGroups(e).flatMap((g) => g.labels);
 
 // Suggestions de marques (la saisie reste libre).
 const BRANDS = ['Alfa Romeo', 'Aprilia', 'Audi', 'BMW', 'Citroën', 'Cupra', 'Dacia', 'DS', 'Ducati', 'Fiat', 'Ford',
@@ -311,6 +363,8 @@ let entretienParts = [];
 let entretienSteps = [];
 let previousEntretiens = [];
 let formVehicleId = null;
+let formVehicleType = 'voiture';
+let entretienChecks = new Set();
 
 function newForm() {
   formToken += 1;
@@ -499,7 +553,7 @@ function expensesChart(entretiens) {
 
 function entryCard(v, e) {
   const t = maintType(e.type);
-  const searchable = [maintLabel(e.type, e.customType), e.description, fmtDate(e.date),
+  const searchable = [maintLabel(e.type, e.customType), e.description, fmtDate(e.date), ...checkedLabels(e),
     ...(e.parts || []).flatMap((p) => [p.name, p.reference]),
     ...(e.steps || []).map((s) => s.text)].join(' ').toLowerCase();
   const nbPhotos = (e.photos || []).length + (e.steps || []).reduce((n, s) => n + (s.photos || []).length, 0);
@@ -512,7 +566,7 @@ function entryCard(v, e) {
             <span class="etype">${esc(maintLabel(e.type, e.customType))}</span>
             <span class="date">${fmtDate(e.date)}</span>
           </div>
-          <p class="desc">${esc(e.description || '')}</p>
+          <p class="desc">${esc(e.description || checkedLabels(e).join(', '))}</p>
           <div class="foot-row">
             <span class="cost">${fmtMoney(e.cost)}</span>
             <span>${fmtKm(e.mileage)}</span>
@@ -650,6 +704,8 @@ async function renderEntretienForm(stale) {
   newForm();
   ocrResult = null;
   formVehicleId = vehicleId;
+  formVehicleType = vehicle.type;
+  entretienChecks = new Set(editing?.checks || []);
   previousEntretiens = all.filter((e) => e.id !== editing?.id);
   entretienPhotos = (editing?.photos || []).slice();
   entretienParts = (editing?.parts || []).map((p) => ({ ...p }));
@@ -686,6 +742,8 @@ async function renderEntretienForm(stale) {
         <label for="f-cost">Coût (€)</label>
         <input type="number" inputmode="decimal" step="0.01" id="f-cost" value="${esc(editing?.cost ?? '')}" placeholder="120.00">
       </div>
+
+      <fieldset class="group" id="checks-group" hidden></fieldset>
 
       <div class="form-group">
         <label for="f-desc">Description</label>
@@ -743,10 +801,23 @@ async function renderEntretienForm(stale) {
   `;
   shell({ title: editing ? "Modifier l'entretien" : 'Nouvel entretien', showBack: true, body, nav: false });
 
+  renderChecks();
   renderPartsList();
   renderSteps();
   renderEntretienPhotoPicker();
   updateReuseButton();
+}
+
+function renderChecks() {
+  const el = document.getElementById('checks-group');
+  if (!el) return;
+  const groups = checkGroups(selectedMaintType(), formVehicleType, entretienChecks);
+  el.hidden = !groups.length;
+  el.innerHTML = '<legend>Ce qui a été fait (coche)</legend>' + groups.map((g) => `
+    <p class="check-title">${g.title}</p>
+    <div class="check-list">
+      ${g.items.map((i) => `<label class="check"><input type="checkbox" data-check="${i.id}" ${entretienChecks.has(i.id) ? 'checked' : ''}><span>${esc(i.label)}</span></label>`).join('')}
+    </div>`).join('');
 }
 
 function renderPartsList() {
@@ -800,6 +871,8 @@ async function saveEntretien() {
     description: value('f-desc'),
     nextDate: value('f-nextdate'),
     nextKm: number('f-nextkm'),
+    // Toute case cochée est affichée ; les autres types d'entretien n'en ont pas.
+    checks: type === 'vidange' || type === 'revision' ? [...entretienChecks] : [],
     parts: entretienParts
       .map((p) => ({ name: (p.name || '').trim(), reference: (p.reference || '').trim() }))
       .filter((p) => p.name || p.reference),
@@ -965,6 +1038,11 @@ async function renderEntretienDetail(stale) {
         ${row('Coût', fmtMoney(e.cost))}
         ${e.nextDate || e.nextKm ? row('Prochaine échéance', esc(dueText(e))) : ''}
       </div>
+      ${checkedGroups(e).map((g) => `
+        <div class="detail-block">
+          <h4>${g.title}</h4>
+          <ul class="done-list">${g.labels.map((label) => `<li>${esc(label)}</li>`).join('')}</ul>
+        </div>`).join('')}
       ${e.description ? `<div class="detail-block"><h4>Description</h4><p class="text">${esc(e.description)}</p></div>` : ''}
       ${e.parts?.length ? `
         <div class="detail-block">
@@ -1009,6 +1087,7 @@ async function renderReport(stale) {
         <section>
           <h3>${fmtDate(e.date)} — ${esc(maintLabel(e.type, e.customType))}</h3>
           <p>${fmtKm(e.mileage)} · ${fmtMoney(e.cost)}</p>
+          ${checkedGroups(e).map((g) => `<p>${g.title} : ${esc(g.labels.join(', '))}</p>`).join('')}
           ${e.description ? `<p class="text">${esc(e.description)}</p>` : ''}
           ${e.parts?.length ? `<p>Pièces : ${e.parts.map((p) => esc([p.name, p.reference].filter(Boolean).join(' — '))).join(' ; ')}</p>` : ''}
           ${e.steps?.length ? `<ol>${e.steps.map((s) => `<li class="text">${esc(s.text)}</li>`).join('')}</ol>` : ''}
@@ -1248,6 +1327,7 @@ document.addEventListener('click', async (e) => {
       formDirty = true;
       if (el.dataset.mtype) {
         document.getElementById('custom-type-group').hidden = el.dataset.mtype !== 'autre';
+        renderChecks();
         updateReuseButton();
       }
       return;
@@ -1341,6 +1421,12 @@ document.addEventListener('change', (e) => {
   if (el.dataset.photoTarget) return queuePhotos(el);
   if (el.dataset.ocr !== undefined) return readLabel(el);
   if (el.id === 'import-input') return importFile(el);
+  if (el.dataset.check) {
+    if (el.checked) entretienChecks.add(el.dataset.check);
+    else entretienChecks.delete(el.dataset.check);
+    formDirty = true;
+    return;
+  }
   if (el.id === 'f-plate') el.value = formatPlate(el.value);
   if (el.id === 'f-filter') return filterHistory();
 });

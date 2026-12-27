@@ -893,3 +893,12 @@ label.btn { cursor: pointer; }
 /* Synchronisation */
 #sync-block .btn + .btn { margin-top: 8px; }
 #sync-block .btn { width: 100%; }
+
+/* Cases à cocher (vidange, révision) */
+.check-title { margin: 4px 0 2px; font-size: 12px; font-weight: 700; color: var(--text-muted); }
+.check-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 0 12px; }
+.check { display: flex; align-items: center; gap: 10px; min-height: 40px; font-size: 14px; cursor: pointer; }
+.check input { flex: none; width: 20px; height: 20px; accent-color: var(--accent); }
+.done-list { list-style: none; margin: 0; padding: 0; font-size: 13.5px; }
+.done-list li { padding: 3px 0; }
+.done-list li::before { content: '✓'; margin-right: 8px; color: var(--accent); font-weight: 700; }

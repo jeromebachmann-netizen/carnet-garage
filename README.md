@@ -7,6 +7,7 @@ Carnet d'entretien numérique pour tes véhicules — installable comme une app 
 - Un "garage" avec tes véhicules (voiture, moto) : photo, marque, modèle, plaque, année (repères de la carte grise)
 - Historique des entretiens par véhicule, avec recherche et filtre par type
 - Pour chaque entretien : date, kilométrage, coût, description, pièces/références (avec lien), photos de factures ou captures d'écran
+- **Cases à cocher** pour la vidange et la révision (huile, filtres, liquides, points contrôlés), adaptées à la voiture ou à la moto
 - **Mode opératoire** étape par étape, avec photos, réutilisable pour le même type d'entretien
 - **Lecture d'étiquettes** (OCR) pour saisir les pièces depuis une photo, sur l'appareil (connexion requise au premier usage)
 - **Échéances** : prochaine date ou prochain kilométrage, signalées "À faire" / "Bientôt"
