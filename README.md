@@ -1,6 +1,6 @@
 # Carnet de Garage
 
-Carnet d'entretien numérique pour tes véhicules — installable comme une app sur ton téléphone, **100% local** (aucun serveur, aucun compte, aucune donnée envoyée où que ce soit).
+Carnet d'entretien numérique pour tes véhicules — installable comme une app sur ton téléphone, utilisable sans compte et hors ligne, avec une **synchronisation PC / téléphone facultative**.
 
 ## Fonctionnalités
 
@@ -12,7 +12,8 @@ Carnet d'entretien numérique pour tes véhicules — installable comme une app 
 - **Échéances** : prochaine date ou prochain kilométrage, signalées "À faire" / "Bientôt"
 - Dépenses par année et bilan imprimable (PDF)
 - Thème clair, sombre ou selon le téléphone
-- Export/import d'une sauvegarde `.json` complète (photos incluses) — **à faire régulièrement**, tout est stocké uniquement sur l'appareil
+- **Synchronisation** facultative entre appareils (connexion Google, Firebase)
+- Export/import d'une sauvegarde `.json` complète (photos incluses)
 - Fonctionne hors-ligne une fois installée (service worker)
 
 ## Déploiement sur GitHub Pages
@@ -31,7 +32,7 @@ L'icône apparaîtra comme une vraie app, en plein écran, sans barre d'adresse.
 
 ## Important — sauvegardes
 
-Comme il n'y a **aucune synchronisation**, les données vivent uniquement dans le navigateur de ton téléphone (IndexedDB). Si tu :
+Sans la synchronisation, les données vivent uniquement dans le navigateur de l'appareil (IndexedDB). Si tu :
 - vides les données/cache du navigateur,
 - désinstalles l'app,
 - changes de téléphone,
@@ -46,11 +47,16 @@ manifest.json        Manifeste PWA (icône, nom, couleurs)
 sw.js                 Service worker (cache hors-ligne)
 css/style.css        Feuille de style (thème "atelier")
 js/db.js              Accès IndexedDB (véhicules, entretiens, export/import)
+js/sync.js            Synchronisation avec Firestore
 js/app.js             Logique de l'application (routage, rendu, formulaires)
 icons/                Icônes de l'app (192, 512, apple-touch)
 ```
 
-Aucune dépendance externe, aucun build : c'est du HTML/CSS/JS pur, éditable directement.
+Aucun build : c'est du HTML/CSS/JS pur, éditable directement. Seule la synchronisation charge le SDK Firebase depuis `gstatic.com`.
+
+## Synchronisation
+
+Projet Firebase partagé avec l'application « Notes de frais » (règles : chaque compte ne lit que `users/<son uid>/…`). Les données sont sous `users/<uid>/garage_vehicles`, `garage_entretiens` et `garage_photos` (une photo par document, nommée par son empreinte). Pour chaque fiche, la modification la plus récente l'emporte ; les suppressions sont propagées. À la première connexion d'un appareil qui a déjà des données, l'application demande quoi garder.
 
 ## Mettre à jour l'application
 

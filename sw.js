@@ -7,12 +7,13 @@
 
 // Le préfixe évite d'effacer les caches d'autres sites hébergés sur le même domaine.
 const CACHE_PREFIX = 'carnet-garage-';
-const CACHE_NAME = CACHE_PREFIX + 'v2';
+const CACHE_NAME = CACHE_PREFIX + 'v3';
 const ASSETS = [
   './',
   './index.html',
   './css/style.css',
   './js/db.js',
+  './js/sync.js',
   './js/app.js',
   './manifest.json',
   './icons/icon-192.png',

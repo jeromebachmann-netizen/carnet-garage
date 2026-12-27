@@ -2,7 +2,8 @@
 // Deux stores : "vehicles" et "entretiens" (chaque entretien référence un vehicleId).
 
 const DB_NAME = 'carnet-garage';
-const DB_VERSION = 1;
+const DB_VERSION = 2;      // structure de la base locale
+const BACKUP_VERSION = 1;  // format du fichier de sauvegarde
 
 let dbPromise = null;
 
@@ -21,8 +22,15 @@ function openDB() {
         es.createIndex('vehicleId', 'vehicleId');
         es.createIndex('date', 'date');
       }
+      // Traces des suppressions, pour les propager aux autres appareils.
+      if (!db.objectStoreNames.contains('tombstones')) db.createObjectStore('tombstones', { keyPath: 'key' });
     };
-    req.onsuccess = (e) => resolve(e.target.result);
+    req.onsuccess = (e) => {
+      const db = e.target.result;
+      db.onversionchange = () => { db.close(); dbPromise = null; };
+      resolve(db);
+    };
+    req.onblocked = () => window.toast?.("Ferme les autres fenêtres de l'application, puis recharge");
     req.onerror = (e) => { dbPromise = null; reject(e.target.error); };
   });
   return dbPromise;
@@ -66,7 +74,8 @@ async function patchRecord(storeName, id, patch, missingMessage) {
     const store = t.objectStore(storeName);
     store.get(id).onsuccess = (e) => {
       if (!e.target.result) { t.abort(); return; }
-      updated = { ...e.target.result, ...patch };
+      const old = e.target.result;
+      updated = { ...old, ...patch, updatedAt: Math.max(Date.now(), (old.updatedAt || 0) + 1) };
       store.put(updated);
     };
   }).catch((err) => { throw updated ? err : new Error(missingMessage); });
@@ -105,13 +114,13 @@ async function convertEntretienPhotos(e, convert) {
   return out;
 }
 
-// ---------- Contrôle d'un fichier de sauvegarde avant import ----------
+// ---------- Contrôle des données venant de l'extérieur (fichier ou carnet en ligne) ----------
 const BAD_FILE = "Ce fichier n'est pas une sauvegarde Carnet de Garage";
 
 const isObject = (o) => !!o && typeof o === 'object' && !Array.isArray(o);
 const str = (v) => (typeof v === 'string' ? v : v === undefined || v === null ? '' : String(v));
 const num = (v) => (v === undefined || v === null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
-const day = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? v : '');
+const day = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : '');
 const list = (v) => (Array.isArray(v) ? v : []);
 // Les identifiants sont réinjectés dans le HTML : caractères sûrs uniquement.
 const safeId = (v) => {
@@ -121,79 +130,112 @@ const safeId = (v) => {
 // Seules les photos intégrées au fichier sont acceptées (jamais une adresse web).
 const photoData = (v) => {
   if (!v) return null;
-  if (typeof v !== 'string' || !v.startsWith('data:')) throw new Error(BAD_FILE);
+  if (typeof v !== 'string' || !/^data:image\/(jpeg|png|webp);base64,/.test(v.slice(0, 40))) throw new Error(BAD_FILE);
   return v;
 };
-const photoList = (v) => list(v).map(photoData).filter(Boolean);
+
+// Ne garde que les champs connus. "photo" contrôle la représentation d'une photo.
+function cleanVehicle(v, photo) {
+  if (!isObject(v)) throw new Error(BAD_FILE);
+  return {
+    id: safeId(v.id),
+    createdAt: num(v.createdAt) ?? Date.now(),
+    name: str(v.name),
+    type: v.type === 'moto' ? 'moto' : 'voiture',
+    brand: str(v.brand),
+    model: str(v.model),
+    plate: str(v.plate),
+    year: num(v.year),
+    photo: photo(v.photo),
+  };
+}
+
+function cleanEntretien(e, photo) {
+  if (!isObject(e)) throw new Error(BAD_FILE);
+  const photos = (v) => list(v).map(photo).filter(Boolean);
+  return {
+    id: safeId(e.id),
+    vehicleId: safeId(e.vehicleId),
+    createdAt: num(e.createdAt) ?? Date.now(),
+    type: typeof e.type === 'string' && /^[a-z]+$/.test(e.type) ? e.type : 'autre',
+    customType: str(e.customType),
+    date: day(e.date),
+    mileage: num(e.mileage),
+    cost: num(e.cost),
+    description: str(e.description),
+    nextDate: day(e.nextDate),
+    nextKm: num(e.nextKm),
+    parts: list(e.parts).filter(isObject).map((p) => ({ name: str(p.name), reference: str(p.reference) })),
+    photos: photos(e.photos),
+    steps: list(e.steps).filter(isObject).map((s) => ({ text: str(s.text), photos: photos(s.photos) })),
+  };
+}
 
 function checkBackup(data) {
   if (!isObject(data) || !Array.isArray(data.vehicles) || !Array.isArray(data.entretiens)) throw new Error(BAD_FILE);
-  if (Number(data.version) > DB_VERSION) throw new Error("Sauvegarde créée par une version plus récente de l'application");
-
-  const vehicles = data.vehicles.map((v) => {
-    if (!isObject(v)) throw new Error(BAD_FILE);
-    return {
-      id: safeId(v.id),
-      createdAt: num(v.createdAt) ?? Date.now(),
-      name: str(v.name),
-      type: v.type === 'moto' ? 'moto' : 'voiture',
-      brand: str(v.brand),
-      model: str(v.model),
-      plate: str(v.plate),
-      year: num(v.year),
-      photo: photoData(v.photo),
-    };
-  });
-
-  const entretiens = data.entretiens.map((e) => {
-    if (!isObject(e)) throw new Error(BAD_FILE);
-    return {
-      id: safeId(e.id),
-      vehicleId: safeId(e.vehicleId),
-      createdAt: num(e.createdAt) ?? Date.now(),
-      type: /^[a-z]+$/.test(e.type) ? e.type : 'autre',
-      customType: str(e.customType),
-      date: day(e.date),
-      mileage: num(e.mileage),
-      cost: num(e.cost),
-      description: str(e.description),
-      nextDate: day(e.nextDate),
-      nextKm: num(e.nextKm),
-      parts: list(e.parts).filter(isObject).map((p) => ({ name: str(p.name), reference: str(p.reference) })),
-      photos: photoList(e.photos),
-      steps: list(e.steps).filter(isObject).map((s) => ({ text: str(s.text), photos: photoList(s.photos) })),
-    };
-  });
-
-  return { vehicles, entretiens };
+  if (Number(data.version) > BACKUP_VERSION) throw new Error("Sauvegarde créée par une version plus récente de l'application");
+  return {
+    vehicles: data.vehicles.map((v) => cleanVehicle(v, photoData)),
+    entretiens: data.entretiens.map((e) => cleanEntretien(e, photoData)),
+  };
 }
 
 const byDateDesc = (a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0);
 
+// ---------- Suppressions à propager ----------
+const tombKey = (kind, id) => `${kind}:${id}`;
+function bury(t, kind, id, at) {
+  t.objectStore('tombstones').put({ key: tombKey(kind, id), kind, id, at });
+}
+
+// Supprime une fiche et garde sa trace. La trace est toujours postérieure à la
+// version supprimée, même si l'horloge d'un autre appareil avance.
+function removeAndBury(t, kind, id) {
+  const store = t.objectStore(kind);
+  store.get(id).onsuccess = (e) => {
+    const r = e.target.result;
+    store.delete(id);
+    bury(t, kind, id, Math.max(Date.now(), ((r && (r.updatedAt || r.createdAt)) || 0) + 1));
+  };
+}
+
+// Prévient la synchronisation après une modification faite sur cet appareil.
+function changed(value) {
+  DB.onChange?.();
+  return value;
+}
+
+async function getAll(storeName) {
+  const store = await tx(storeName, 'readonly');
+  return reqToPromise(store.getAll());
+}
+
 const DB = {
   uid,
   checkBackup,
+  cleanVehicle,
+  cleanEntretien,
+  onChange: null,
 
   // ---------- Véhicules ----------
   async addVehicle(vehicle) {
-    const record = { id: uid(), createdAt: Date.now(), ...vehicle };
+    const record = { id: uid(), createdAt: Date.now(), updatedAt: Date.now(), ...vehicle };
     await writeTx(['vehicles'], (t) => t.objectStore('vehicles').add(record));
-    return record;
+    return changed(record);
   },
 
   updateVehicle(id, patch) {
-    return patchRecord('vehicles', id, patch, 'Véhicule introuvable');
+    return patchRecord('vehicles', id, patch, 'Véhicule introuvable').then(changed);
   },
 
   // Supprime le véhicule et ses entretiens en une seule fois.
   deleteVehicle(id) {
-    return writeTx(['vehicles', 'entretiens'], (t) => {
-      t.objectStore('vehicles').delete(id);
-      const estore = t.objectStore('entretiens');
-      estore.index('vehicleId').getAllKeys(id).onsuccess = (e) => {
-        e.target.result.forEach((k) => estore.delete(k));
+    return writeTx(['vehicles', 'entretiens', 'tombstones'], (t) => {
+      removeAndBury(t, 'vehicles', id);
+      t.objectStore('entretiens').index('vehicleId').getAllKeys(id).onsuccess = (e) => {
+        e.target.result.forEach((k) => removeAndBury(t, 'entretiens', k));
       };
-    });
+    }).then(changed);
   },
 
   async getVehicle(id) {
@@ -202,24 +244,23 @@ const DB = {
   },
 
   async getAllVehicles() {
-    const store = await tx('vehicles', 'readonly');
-    const all = await reqToPromise(store.getAll());
+    const all = await getAll('vehicles');
     return all.sort((a, b) => b.createdAt - a.createdAt);
   },
 
   // ---------- Entretiens ----------
   async addEntretien(entretien) {
-    const record = { id: uid(), createdAt: Date.now(), ...entretien };
+    const record = { id: uid(), createdAt: Date.now(), updatedAt: Date.now(), ...entretien };
     await writeTx(['entretiens'], (t) => t.objectStore('entretiens').add(record));
-    return record;
+    return changed(record);
   },
 
   updateEntretien(id, patch) {
-    return patchRecord('entretiens', id, patch, 'Entretien introuvable');
+    return patchRecord('entretiens', id, patch, 'Entretien introuvable').then(changed);
   },
 
   deleteEntretien(id) {
-    return writeTx(['entretiens'], (t) => t.objectStore('entretiens').delete(id));
+    return writeTx(['entretiens', 'tombstones'], (t) => removeAndBury(t, 'entretiens', id)).then(changed);
   },
 
   async getEntretien(id) {
@@ -233,9 +274,88 @@ const DB = {
     return all.sort(byDateDesc);
   },
 
-  async getAllEntretiens() {
-    const store = await tx('entretiens', 'readonly');
-    return reqToPromise(store.getAll());
+  getAllEntretiens() {
+    return getAll('entretiens');
+  },
+
+  // ---------- Accès réservé à la synchronisation (kind = "vehicles" ou "entretiens") ----------
+  getRecords: getAll,
+
+  getTombstones() {
+    return getAll('tombstones');
+  },
+
+  clearTombstones() {
+    return writeTx(['tombstones'], (t) => t.objectStore('tombstones').clear());
+  },
+
+  // Efface la trace, sauf si une suppression plus récente l'a remplacée entre-temps.
+  removeTombstone(kind, id, at) {
+    return writeTx(['tombstones'], (t) => {
+      const store = t.objectStore('tombstones');
+      store.get(tombKey(kind, id)).onsuccess = (e) => {
+        if (e.target.result && e.target.result.at <= at) store.delete(tombKey(kind, id));
+      };
+    });
+  },
+
+  // Enregistre une version reçue, sauf si l'appareil a plus récent (modification ou suppression).
+  async putRemote(kind, record) {
+    let written = false;
+    await writeTx([kind, 'tombstones'], (t) => {
+      const tombs = t.objectStore('tombstones');
+      const store = t.objectStore(kind);
+      tombs.get(tombKey(kind, record.id)).onsuccess = (ev) => {
+        const tomb = ev.target.result;
+        if (tomb && tomb.at >= record.updatedAt) return;
+        store.get(record.id).onsuccess = (e) => {
+          const current = e.target.result;
+          if (current && (current.updatedAt || current.createdAt || 0) >= record.updatedAt) return;
+          store.put(record);
+          if (tomb) tombs.delete(tomb.key);
+          written = true;
+        };
+      };
+    });
+    return written;
+  },
+
+  // Applique une suppression venue d'un autre appareil.
+  async deleteRemote(kind, id, at) {
+    let deleted = false;
+    await writeTx(['vehicles', 'entretiens', 'tombstones'], (t) => {
+      const store = t.objectStore(kind);
+      store.get(id).onsuccess = (e) => {
+        const current = e.target.result;
+        if (!current || (current.updatedAt || current.createdAt || 0) > at) return;
+        store.delete(id);
+        deleted = true;
+        if (kind !== 'vehicles') return;
+        // Entretiens saisis ici pour un véhicule supprimé ailleurs : supprimés aussi.
+        const estore = t.objectStore('entretiens');
+        // La trace porte la date de la suppression : une restauration plus récente l'emporte.
+        estore.index('vehicleId').getAll(id).onsuccess = (ev) => {
+          ev.target.result.forEach((r) => {
+            estore.delete(r.id);
+            bury(t, 'entretiens', r.id, Math.max(at, r.updatedAt || r.createdAt || 0));
+          });
+        };
+      };
+    });
+    return deleted;
+  },
+
+  // Remplace le contenu de l'appareil par celui du carnet en ligne.
+  replaceAll(vehicles, entretiens) {
+    return writeTx(['vehicles', 'entretiens', 'tombstones'], (t) => {
+      const vstore = t.objectStore('vehicles');
+      const estore = t.objectStore('entretiens');
+      vstore.clear();
+      estore.clear();
+      t.objectStore('tombstones').clear();
+      vehicles.forEach((v) => vstore.put(v));
+      entretiens.forEach((e) => estore.put(e));
+    });
   },
 
   // ---------- Export / Import (sauvegarde manuelle) ----------
@@ -243,7 +363,7 @@ const DB = {
     const [vehicles, entretiens] = await Promise.all([this.getAllVehicles(), this.getAllEntretiens()]);
     return {
       exportedAt: new Date().toISOString(),
-      version: DB_VERSION,
+      version: BACKUP_VERSION,
       vehicles: await mapSeries(vehicles, async (v) => ({ ...v, photo: await blobToBase64(v.photo) })),
       entretiens: await mapSeries(entretiens, (e) => convertEntretienPhotos(e, blobToBase64)),
     };
@@ -254,17 +374,25 @@ const DB = {
   // d'erreur, les données actuelles restent intactes.
   async importAll(data) {
     const checked = checkBackup(data);
-    const vehicles = await mapSeries(checked.vehicles, async (v) => ({ ...v, photo: await base64ToBlob(v.photo) }));
-    const entretiens = await mapSeries(checked.entretiens, (e) => convertEntretienPhotos(e, base64ToBlob));
+    const now = Date.now();
+    const vehicles = await mapSeries(checked.vehicles, async (v) => ({ ...v, updatedAt: now, photo: await base64ToBlob(v.photo) }));
+    const entretiens = await mapSeries(checked.entretiens, async (e) => ({ ...(await convertEntretienPhotos(e, base64ToBlob)), updatedAt: now }));
 
-    await writeTx(['vehicles', 'entretiens'], (t) => {
-      const vstore = t.objectStore('vehicles');
-      const estore = t.objectStore('entretiens');
-      vstore.clear();
-      estore.clear();
-      vehicles.forEach((v) => vstore.put(v));
-      entretiens.forEach((e) => estore.put(e));
+    await writeTx(['vehicles', 'entretiens', 'tombstones'], (t) => {
+      const tombs = t.objectStore('tombstones');
+      // Ce qui n'est pas dans la sauvegarde est supprimé ; le reste redevient actif.
+      [['vehicles', vehicles], ['entretiens', entretiens]].forEach(([kind, records]) => {
+        const store = t.objectStore(kind);
+        const kept = new Set(records.map((r) => r.id));
+        store.getAll().onsuccess = (e) => {
+          e.target.result.filter((r) => !kept.has(r.id))
+            .forEach((r) => bury(t, kind, r.id, Math.max(now, (r.updatedAt || r.createdAt || 0) + 1)));
+          store.clear();
+          records.forEach((r) => { store.put(r); tombs.delete(tombKey(kind, r.id)); });
+        };
+      });
     });
+    changed();
   },
 };
 

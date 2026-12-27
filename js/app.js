@@ -3,8 +3,8 @@
 const $app = document.getElementById('app');
 
 // À augmenter à chaque publication : affichée dans Réglages.
-const APP_VERSION = '2.1';
-const APP_FILES = ['./', './index.html', './css/style.css', './js/db.js', './js/app.js', './manifest.json'];
+const APP_VERSION = '3.0';
+const APP_FILES = ['./', './index.html', './css/style.css', './js/db.js', './js/sync.js', './js/app.js', './manifest.json'];
 
 const MAINT_TYPES = [
   { id: 'vidange', label: 'Vidange', icon: '🛢️', color: '#c77700' },
@@ -1018,6 +1018,56 @@ async function renderReport(stale) {
   shell({ title: 'Bilan', showBack: true, body, nav: false });
 }
 
+// ---------- Synchronisation PC / téléphone ----------
+const plural = (n, word) => `${n} ${word}${n > 1 ? 's' : ''}`;
+
+function syncBlock() {
+  const { status, email, detail, lastSync, choice } = Sync.state;
+  const button = (action, label, style = 'btn-ghost') => `<button class="btn ${style}" data-action="${action}">${label}</button>`;
+  const hint = (text) => `<p class="hint">${text}</p>`;
+  const problem = detail ? hint(esc(detail)) : '';
+  let body;
+
+  if (status === 'loading') body = hint('Chargement…');
+  else if (status === 'preparing') body = hint('Préparation du carnet en ligne… Garde l’application ouverte.');
+  else if (status === 'unavailable') body = hint('Indisponible sans connexion internet.') + button('sync-retry', 'Réessayer');
+  else if (status === 'signedout') {
+    body = hint('Retrouve le même carnet sur le PC et le téléphone. Tes données et photos sont alors copiées chez Google (Firebase), lisibles seulement avec ton compte. Connecte d’abord l’appareil dont le carnet fait référence.')
+      + button('sync-connect', 'Se connecter avec Google', 'btn-primary');
+  } else if (status === 'choice' && choice.type === 'upload') {
+    body = hint(`Aucun carnet en ligne pour ${esc(email)}. Envoyer celui de cet appareil (${plural(choice.vehicles, 'véhicule')}, ${plural(choice.entretiens, 'entretien')}) ? <b>Il servira de référence.</b> Si ton bon carnet est sur un autre appareil, annule et connecte-le d’abord.`)
+      + problem + button('sync-upload', 'Envoyer ce carnet', 'btn-primary') + button('sync-disconnect', 'Annuler');
+  } else if (status === 'choice') {
+    body = hint(`Le carnet en ligne contient ${plural(choice.remoteVehicles, 'véhicule')} et ${plural(choice.remoteEntretiens, 'entretien')}. Cet appareil a ${plural(choice.vehicles, 'véhicule')} et ${plural(choice.entretiens, 'entretien')} absents en ligne ou différents.`)
+      + problem + button('sync-replace', 'Garder le carnet en ligne', 'btn-primary') + button('sync-merge', 'Réunir les deux') + button('sync-disconnect', 'Annuler');
+  } else {
+    const line = status === 'syncing' ? 'Synchronisation…'
+      : status === 'ok' && lastSync ? `À jour (${lastSync.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })})`
+      : 'Non synchronisé';
+    body = hint(`Connecté : ${esc(email)}<br><b>${line}</b>`) + problem
+      + button('sync-retry', 'Synchroniser maintenant') + button('sync-disconnect', 'Se déconnecter');
+  }
+  return `<h4>Synchronisation PC / téléphone</h4>${body}`;
+}
+
+function refreshSyncBlock() {
+  const el = document.getElementById('sync-block');
+  if (el) el.innerHTML = syncBlock();
+}
+
+// Réaffiche l'écran après réception de données, sans toucher à une saisie en cours.
+function refreshAfterSync() {
+  if (['vehicle-form', 'entretien-form'].includes(state.view) || document.querySelector('.lightbox')) return;
+  const y = window.scrollY;
+  render().then(() => window.scrollTo(0, y));
+}
+
+// Garde le carnet en ligne : une copie du carnet de l'appareil est d'abord téléchargée.
+async function replaceWithOnline() {
+  if (!confirm('Le carnet de cet appareil sera remplacé par le carnet en ligne.\nUne sauvegarde de cet appareil est d’abord téléchargée. Continuer ?')) return;
+  if (await exportData()) await Sync.choose('replace');
+}
+
 // ---------- Réglages ----------
 async function renderSettings(stale) {
   const vehicles = await DB.getAllVehicles();
@@ -1029,6 +1079,8 @@ async function renderSettings(stale) {
 
   const body = `
     <div class="screen">
+      <div class="detail-block" id="sync-block">${syncBlock()}</div>
+
       <div class="detail-block">
         <h4>Apparence</h4>
         <div class="type-selector">
@@ -1039,7 +1091,7 @@ async function renderSettings(stale) {
 
       <div class="detail-block">
         <h4>Tes données</h4>
-        <p class="hint">Tout est stocké uniquement sur cet appareil : aucun serveur, aucune synchronisation entre le PC et le téléphone.</p>
+        <p class="hint">${Sync.active ? 'Enregistrées sur cet appareil et copiées dans ton carnet en ligne.' : 'Enregistrées uniquement sur cet appareil tant que la synchronisation n’est pas activée.'}</p>
         <div class="settings-row"><span class="lbl">Véhicules</span><span class="mono">${vehicles.length}</span></div>
         <div class="settings-row"><span class="lbl">Entretiens</span><span class="mono">${entretiens.length}</span></div>
         <div class="settings-row"><span class="lbl">Conservation garantie par le navigateur</span><span class="mono">${persisted ? 'Oui' : 'Non'}</span></div>
@@ -1053,7 +1105,7 @@ async function renderSettings(stale) {
 
       <div class="detail-block">
         <h4>Restauration</h4>
-        <p class="hint">Remplace toutes les données de cet appareil par celles d'un fichier exporté.</p>
+        <p class="hint">Remplace toutes les données de cet appareil par celles d'un fichier exporté.${Sync.active ? ' Avec la synchronisation, le carnet en ligne et tes autres appareils sont aussi remplacés.' : ''}</p>
         <label class="btn btn-ghost">Choisir un fichier
           <input type="file" accept=".json,application/json" hidden id="import-input">
         </label>
@@ -1090,9 +1142,11 @@ async function exportData() {
     setTimeout(() => URL.revokeObjectURL(url), 60000);
     writePref('cg-last-export', localDate());
     if (state.view === 'settings') render();
+    return true;
   } catch (err) {
     console.error(err);
     toast("L'export a échoué");
+    return false;
   }
 }
 
@@ -1126,7 +1180,7 @@ async function importFile(input) {
     const current = [(await DB.getAllVehicles()).length, (await DB.getAllEntretiens()).length];
     const ok = confirm(
       `La sauvegarde contient ${checked.vehicles.length} véhicule(s) et ${checked.entretiens.length} entretien(s).\n` +
-      `Elle remplacera les ${current[0]} véhicule(s) et ${current[1]} entretien(s) de cet appareil. Continuer ?`
+      `Elle remplacera les ${current[0]} véhicule(s) et ${current[1]} entretien(s) de cet appareil.${Sync.active ? '\nElle sera aussi appliquée au carnet en ligne et à tes autres appareils.' : ''} Continuer ?`
     );
     if (!ok) return;
     await DB.importAll(data);
@@ -1169,7 +1223,7 @@ document.addEventListener('click', async (e) => {
       formDirty = true;
       return renderVehiclePhotoPicker();
     case 'delete-vehicle': {
-      if (!confirm('Supprimer ce véhicule et tous ses entretiens ?')) return;
+      if (!confirm(`Supprimer ce véhicule et tous ses entretiens${Sync.active ? ', sur tous tes appareils' : ''} ?`)) return;
       await DB.deleteVehicle(el.dataset.id);
       toast('Véhicule supprimé');
       formDirty = false;
@@ -1264,6 +1318,12 @@ document.addEventListener('click', async (e) => {
       return render();
     case 'export-data': return exportData();
     case 'update-app': return updateApp();
+    case 'sync-connect': return Sync.connect();
+    case 'sync-disconnect': return Sync.disconnect();
+    case 'sync-retry': return Sync.retry();
+    case 'sync-upload': return Sync.choose('upload');
+    case 'sync-merge': return Sync.choose('merge');
+    case 'sync-replace': return replaceWithOnline();
     case 'view-photo': return openLightbox(el.src);
   }
 });
@@ -1294,6 +1354,10 @@ if ('serviceWorker' in navigator) {
 // Demande au navigateur de ne pas effacer les données de lui-même.
 navigator.storage?.persist?.().catch(() => {});
 
+DB.onChange = () => Sync.request();
+Sync.onStatus = refreshSyncBlock;
+Sync.onData = refreshAfterSync;
+Sync.onChoice = () => { if (state.view !== 'settings') toast('Synchronisation : un choix t’attend dans Réglages'); };
 applyTheme();
 if (history.state?.view) Object.assign(state, history.state);
 else history.replaceState({ ...state }, '');
@@ -1304,3 +1368,4 @@ try {
     toast(`Application à jour (version ${APP_VERSION})`);
   }
 } catch { /* stockage de session indisponible */ }
+Sync.init();
